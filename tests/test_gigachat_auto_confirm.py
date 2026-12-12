@@ -1,0 +1,127 @@
+"""Tests for gigachat-auto-confirm.py. Run from the repository root as "python -m unittest"."""
+# Written with the help of Kimi.
+
+import contextlib
+import ctypes
+import importlib.util
+import io
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+SPEC = importlib.util.spec_from_file_location(
+    "gigachat_auto_confirm", os.path.join(ROOT, "gigachat-auto-confirm.py"))
+tool = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(tool)
+
+
+class PromptTest(unittest.TestCase):
+    def test_captured_two_item_prompt(self):
+        text = "   \u203a 1. Yes, allow once\n     2. Always allow  "
+        self.assertEqual(tool.permission_prompt(text), text)
+
+    def test_longer_prompt_needs_only_selected_first_and_second_items(self):
+        text = ("Allow this command?\n\n   \u203a 1. Yes, allow once\n"
+            "     2. Always allow in this project\n     3. Always allow for this user\n"
+            "     4. No, suggest changes")
+        self.assertEqual(tool.permission_prompt(text), "\n".join(text.splitlines()[2:]))
+
+    def test_unselected_or_missing_items_do_not_match(self):
+        self.assertIsNone(tool.permission_prompt("  1. Yes\n  2. Always"))
+        self.assertIsNone(tool.permission_prompt("  \u203a 1. Yes"))
+        self.assertIsNone(tool.permission_prompt("  \u203a 2. Always\n  3. No"))
+
+    def test_latch_waits_for_prompt_to_clear(self):
+        latch = tool.PromptLatch()
+        prompt = "\u203a 1. Yes\n2. Always"
+        self.assertIsNotNone(latch.check(prompt))
+        self.assertIsNone(latch.check(prompt))
+        self.assertIsNone(latch.check("working"))
+        self.assertIsNotNone(latch.check(prompt))
+
+    def test_latch_distinguishes_different_menus(self):
+        latch = tool.PromptLatch()
+        first = "\u203a 1. Yes\n2. Always in project"
+        second = "\u203a 1. Yes\n2. Always for user"
+        self.assertIsNotNone(latch.check(first))
+        self.assertIsNotNone(latch.check(second))
+
+
+class KeySequenceTest(unittest.TestCase):
+    def test_input_record_has_windows_layout(self):
+        self.assertEqual(ctypes.sizeof(tool.KeyEventRecord), 16)
+        self.assertEqual(ctypes.sizeof(tool.InputRecord), 24)
+
+    def test_down_and_enter_are_separated_by_delay(self):
+        attachment = object.__new__(tool.ConsoleAttachment)
+        attachment.press = mock.Mock()
+        with mock.patch.object(tool.time, "sleep") as sleep:
+            attachment.approve()
+        self.assertEqual(attachment.press.call_args_list, [
+            mock.call((tool.VK_DOWN,)), mock.call((tool.VK_RETURN,))])
+        sleep.assert_called_once_with(0.5)
+
+
+class SessionSelectionTest(unittest.TestCase):
+    def setUp(self):
+        self.sessions = [
+            tool.ConsoleSession("GigaCode - project", (10, 11)),
+            tool.ConsoleSession("project", (20,)),
+            tool.ConsoleSession("other", (30,)),
+        ]
+
+    def test_exact_match_is_preferred_case_insensitively(self):
+        selected = tool.select_session(self.sessions, "PROJECT")
+        self.assertEqual(selected.pids, (20,))
+
+    def test_unique_substring_match(self):
+        selected = tool.select_session(self.sessions, "gigacode")
+        self.assertEqual(selected.pids, (10, 11))
+
+    def test_ambiguous_substring_is_an_error(self):
+        with self.assertRaisesRegex(tool.Error, "ambiguous"):
+            tool.select_session(self.sessions, "pro")
+
+    def test_missing_and_empty_names_are_errors(self):
+        with self.assertRaisesRegex(tool.Error, "no console session"):
+            tool.select_session(self.sessions, "missing")
+        with self.assertRaisesRegex(tool.Error, "must not be empty"):
+            tool.select_session(self.sessions, "  ")
+
+
+class InstallerTest(unittest.TestCase):
+    def run_tool(self, *args):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            try:
+                status = tool.main(list(args))
+            except SystemExit as error:
+                status = error.code
+        return status, " ".join(output.getvalue().split())
+
+    def test_installer_writes_wrappers(self):
+        with tempfile.TemporaryDirectory() as directory:
+            status, output = self.run_tool("install", directory)
+            self.assertEqual(status, 0, output)
+            for name in ("gigachat-auto-confirm", "gigachat-auto-confirm.cmd"):
+                path = os.path.join(directory, name)
+                self.assertTrue(os.path.isfile(path), name)
+                with open(path, encoding="utf-8") as handle:
+                    content = handle.read()
+                    self.assertIn("gigachat-auto-confirm.py", content)
+                    self.assertIn(sys.executable, content)
+
+    def test_installer_dry_run_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            status, output = self.run_tool("install", directory, "--dry-run")
+            self.assertEqual(status, 0, output)
+            self.assertIn("Dry run", output)
+            self.assertEqual(os.listdir(directory), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
