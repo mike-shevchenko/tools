@@ -1,0 +1,28 @@
+---------------------------------------------------------------------------------------------------
+- Birman improvements to Russian layout by mike
+
+- NumPad"." = "." instead of ",".
+- AltGr+5 = "€" (as drawn on certain keyboards) instead of "‰"; AltGr+Shift+5 = "‰".
+- Enabling (with AltGr) ASCII chars missing in standard Ru:
+  - Both English and Russian layouts:
+    - AltGr+, = "<" instead of "«", AltGr+. = ">" instead of "»"; AltGr+Q = "«", AltGr+W = "»".
+        - AltGr+G = "✓" instead of AltGr+W.
+    - AltGr+' = "'" instead of "’"; AltGr+Shift+' = "’".
+    - AltGr+\ = "|".
+    - AltGr+7 = "&".
+    - AltGr+6 = "^" instead of "↑"; AltGr+N = "↑".
+    - AltGr+` = "`".
+    - AltGr+Z = "~".
+  - Russian layout only:
+    - AltGr+2 = "@" instead of "²".
+    - AltGr+3 = "#" instead of "³".
+
+---------------------------------------------------------------------------------------------------
+- Remove unneeded languages from Windows 10 list
+
+Due to some dubious architectural decision or bug, in Windows 10, the list of languages and layouts
+shown in the Language Bar (switched via Win+Space) can include more items than in the Settings ->
+Language (former Control Panel).
+
+Open Settings -> Language -> Administrative language settings, click Copy settings, select
+Welcome screen and system accounts, New user accounts, click OK. Restart Windows.
