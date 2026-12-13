@@ -11,7 +11,7 @@ number of its last line captured before the keys were sent.
 Examples:
     gigachat-auto-confirm --list
     gigachat-auto-confirm "GigaCode - my-project"
-    gigachat-auto-confirm my-project --once
+    gigachat-auto-confirm my-project
     gigachat-auto-confirm my-project --dry-run
     python gigachat-auto-confirm.py install C:/Programs
 """
@@ -355,8 +355,6 @@ def monitor(args):
                 with_session(session, lambda console: console.approve())
                 timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 print(f"{timestamp} See log line {line_number}", flush=True)
-            if args.once:
-                return 0
         time.sleep(args.interval)
 
 
@@ -373,7 +371,6 @@ def argument_parser():
     parser.add_argument("session", nargs="?",
         help="console title or a unique substring of it; see --list")
     parser.add_argument("--list", action="store_true", help="list console titles and their PIDs")
-    parser.add_argument("--once", action="store_true", help="exit after the first detected prompt")
     parser.add_argument("--dry-run", action="store_true",
         help="detect prompts without sending keys")
     parser.add_argument("--interval", type=positive_float, default=0.5, metavar="SECONDS",

@@ -162,8 +162,7 @@ class MonitorTest(unittest.TestCase):
             self.assertEqual(path, Path("session.jsonl"))
             return 523
 
-        args = SimpleNamespace(
-            session="project", dry_run=False, once=True, interval=0)
+        args = SimpleNamespace(session="project", dry_run=False, interval=0)
         output = io.StringIO()
         with mock.patch.object(tool, "kernel32"), \
                 mock.patch.object(tool, "console_sessions", return_value=[session]), \
@@ -171,9 +170,11 @@ class MonitorTest(unittest.TestCase):
                 mock.patch.object(tool, "with_session", side_effect=with_session), \
                 mock.patch.object(tool, "jsonl_line_count", side_effect=count_lines), \
                 mock.patch.object(tool, "datetime") as datetime, \
+                mock.patch.object(tool.time, "sleep", side_effect=KeyboardInterrupt), \
                 contextlib.redirect_stdout(output):
             datetime.now.return_value.strftime.return_value = "2026-12-13 03:00:00"
-            self.assertEqual(tool.monitor(args), 0)
+            with self.assertRaises(KeyboardInterrupt):
+                tool.monitor(args)
         self.assertEqual(events, ["read", "count", "approve"])
         self.assertEqual(output.getvalue().splitlines(), [
             "Watching 'GigaCode - project' (PIDs: 10)",
