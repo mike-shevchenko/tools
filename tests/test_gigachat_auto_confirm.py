@@ -177,7 +177,8 @@ class MonitorTest(unittest.TestCase):
         self.assertEqual(events, ["read", "count", "approve"])
         self.assertEqual(output.getvalue().splitlines(), [
             "Watching 'GigaCode - project' (PIDs: 10)",
-            "2026-12-13 03:00:00 session.jsonl:523",
+            "Log: session.jsonl",
+            "2026-12-13 03:00:00 See log line 523",
         ])
 
 

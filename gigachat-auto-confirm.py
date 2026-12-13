@@ -4,9 +4,9 @@
 The session is selected by its console title. Matching is case-insensitive, with an exact match
 preferred over substring matches. The script detects only a selected item 1 followed by item 2 and
 always chooses item 2 by writing Down and Enter to that console's input queue. It does not inspect
-or interpret the requested tool call, and it never changes the foreground window. After each
-approval, it prints the local time and the session JSONL path with the number of its last line
-captured before the keys were sent.
+or interpret the requested tool call, and it never changes the foreground window. The session JSONL
+path is printed once at startup. After each approval, the script prints the local time and the
+number of its last line captured before the keys were sent.
 
 Examples:
     gigachat-auto-confirm --list
@@ -341,6 +341,8 @@ def monitor(args):
     session = select_session(console_sessions(api), args.session)
     log_path = None if args.dry_run else session_log_path(session)
     print(f"Watching {session.title!r} (PIDs: {', '.join(map(str, session.pids))})", flush=True)
+    if log_path is not None:
+        print(f"Log: {log_path}", flush=True)
     latch = PromptLatch()
     while True:
         text = with_session(session, lambda console: console.read_visible_text())
@@ -352,7 +354,7 @@ def monitor(args):
                 line_number = jsonl_line_count(log_path)
                 with_session(session, lambda console: console.approve())
                 timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                print(f"{timestamp} {log_path}:{line_number}", flush=True)
+                print(f"{timestamp} See log line {line_number}", flush=True)
             if args.once:
                 return 0
         time.sleep(args.interval)
