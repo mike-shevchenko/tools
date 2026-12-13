@@ -3,15 +3,17 @@
 
 The session is selected by its console title. Matching is case-insensitive, with an exact match
 preferred over substring matches. The script detects only a selected item 1 followed by item 2 and
-always chooses item 2 by writing Down and Enter to that console's input queue. It does not inspect
-or interpret the requested tool call, and it never changes the foreground window. The session JSONL
-path is printed once at startup. After each approval, the script prints the local time and the
-number of its last line captured before the keys were sent.
+chooses item 1 by default. Use --allow-for-project for item 2 or --allow-for-user for item 3. It
+writes the required Down keys and Enter to that console's input queue without interpreting the
+requested tool call or changing the foreground window. The session JSONL path is printed once at
+startup. After each approval, the script prints the local time and the number of its last line
+captured before the keys were sent.
 
 Examples:
     gigachat-auto-confirm --list
     gigachat-auto-confirm "GigaCode - my-project"
     gigachat-auto-confirm my-project
+    gigachat-auto-confirm my-project --allow-for-project
     gigachat-auto-confirm my-project --dry-run
     python gigachat-auto-confirm.py install C:/Programs
 """
@@ -33,6 +35,7 @@ import time
 TOOL_NAME = "gigachat-auto-confirm"
 SELECTED_FIRST = re.compile(r"^\s*\u203a\s*1\.\s+\S")
 SECOND_ITEM = re.compile(r"^\s*2\.\s+\S")
+THIRD_ITEM = re.compile(r"^\s*3\.\s+\S", re.MULTILINE)
 KEY_EVENT = 0x0001
 VK_DOWN = 0x28
 VK_RETURN = 0x0D
@@ -218,9 +221,10 @@ class ConsoleAttachment:
         finally:
             self.api.CloseHandle(handle)
 
-    def approve(self):
-        self.press((VK_DOWN,))
-        time.sleep(0.5)
+    def approve(self, option=1):
+        for _ in range(option - 1):
+            self.press((VK_DOWN,))
+            time.sleep(0.5)
         self.press((VK_RETURN,))
 
 
@@ -277,6 +281,18 @@ def permission_prompt(text):
         if SELECTED_FIRST.match(lines[index]) and SECOND_ITEM.match(lines[index + 1]):
             return "\n".join(lines[index:])
     return None
+
+
+def approval_option(args):
+    if args.allow_for_user:
+        return 3
+    if args.allow_for_project:
+        return 2
+    return 1
+
+
+def option_available(prompt, option):
+    return option != 3 or THIRD_ITEM.search(prompt) is not None
 
 
 class PromptLatch:
@@ -343,16 +359,20 @@ def monitor(args):
     print(f"Watching {session.title!r} (PIDs: {', '.join(map(str, session.pids))})", flush=True)
     if log_path is not None:
         print(f"Log: {log_path}", flush=True)
+    option = approval_option(args)
     latch = PromptLatch()
     while True:
         text = with_session(session, lambda console: console.read_visible_text())
-        if latch.check(text) is not None:
-            if args.dry_run:
+        prompt = latch.check(text)
+        if prompt is not None:
+            if not option_available(prompt, option):
+                print("Option 3 is not available; no keys sent.", flush=True)
+            elif args.dry_run:
                 print(f"Permission prompt detected in {session.title!r}; dry run, no keys sent.",
                     flush=True)
             else:
                 line_number = jsonl_line_count(log_path)
-                with_session(session, lambda console: console.approve())
+                with_session(session, lambda console: console.approve(option))
                 timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 print(f"{timestamp} Log line {line_number}", flush=True)
         time.sleep(args.interval)
@@ -371,6 +391,11 @@ def argument_parser():
     parser.add_argument("session", nargs="?",
         help="console title or a unique substring of it; see --list")
     parser.add_argument("--list", action="store_true", help="list console titles and their PIDs")
+    choices = parser.add_mutually_exclusive_group()
+    choices.add_argument("-p", "--allow-for-project", action="store_true",
+        help="select option 2: allow similar commands for this project")
+    choices.add_argument("-u", "--allow-for-user", action="store_true",
+        help="select option 3: allow similar commands for this user")
     parser.add_argument("--dry-run", action="store_true",
         help="detect prompts without sending keys")
     parser.add_argument("--interval", type=positive_float, default=0.5, metavar="SECONDS",

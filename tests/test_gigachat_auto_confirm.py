@@ -54,19 +54,68 @@ class PromptTest(unittest.TestCase):
         self.assertIsNotNone(latch.check(second))
 
 
+class ApprovalChoiceTest(unittest.TestCase):
+    def test_default_is_allow_once(self):
+        args = tool.argument_parser().parse_args(["project"])
+        self.assertEqual(tool.approval_option(args), 1)
+
+    def test_project_flags_select_option_two(self):
+        for flag in ("-p", "--allow-for-project"):
+            with self.subTest(flag=flag):
+                args = tool.argument_parser().parse_args([flag, "project"])
+                self.assertEqual(tool.approval_option(args), 2)
+
+    def test_user_flags_select_option_three(self):
+        for flag in ("-u", "--allow-for-user"):
+            with self.subTest(flag=flag):
+                args = tool.argument_parser().parse_args([flag, "project"])
+                self.assertEqual(tool.approval_option(args), 3)
+
+    def test_choice_flags_are_mutually_exclusive(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                tool.argument_parser().parse_args(["-p", "-u", "project"])
+
+    def test_user_choice_requires_third_item(self):
+        two_items = "\u203a 1. Yes\n2. Always in project"
+        three_items = two_items + "\n3. Always for user"
+        self.assertFalse(tool.option_available(two_items, 3))
+        self.assertTrue(tool.option_available(three_items, 3))
+        self.assertTrue(tool.option_available(two_items, 1))
+        self.assertTrue(tool.option_available(two_items, 2))
+
+
 class KeySequenceTest(unittest.TestCase):
     def test_input_record_has_windows_layout(self):
         self.assertEqual(ctypes.sizeof(tool.KeyEventRecord), 16)
         self.assertEqual(ctypes.sizeof(tool.InputRecord), 24)
 
-    def test_down_and_enter_are_separated_by_delay(self):
+    def test_default_choice_presses_only_enter(self):
         attachment = object.__new__(tool.ConsoleAttachment)
         attachment.press = mock.Mock()
         with mock.patch.object(tool.time, "sleep") as sleep:
             attachment.approve()
+        attachment.press.assert_called_once_with((tool.VK_RETURN,))
+        sleep.assert_not_called()
+
+    def test_project_choice_presses_down_then_enter(self):
+        attachment = object.__new__(tool.ConsoleAttachment)
+        attachment.press = mock.Mock()
+        with mock.patch.object(tool.time, "sleep") as sleep:
+            attachment.approve(2)
         self.assertEqual(attachment.press.call_args_list, [
             mock.call((tool.VK_DOWN,)), mock.call((tool.VK_RETURN,))])
         sleep.assert_called_once_with(0.5)
+
+    def test_user_choice_presses_down_twice_then_enter(self):
+        attachment = object.__new__(tool.ConsoleAttachment)
+        attachment.press = mock.Mock()
+        with mock.patch.object(tool.time, "sleep") as sleep:
+            attachment.approve(3)
+        self.assertEqual(attachment.press.call_args_list, [
+            mock.call((tool.VK_DOWN,)), mock.call((tool.VK_DOWN,)),
+            mock.call((tool.VK_RETURN,))])
+        self.assertEqual(sleep.call_count, 2)
 
 
 class ConsoleAttachmentTest(unittest.TestCase):
@@ -162,7 +211,8 @@ class MonitorTest(unittest.TestCase):
             self.assertEqual(path, Path("session.jsonl"))
             return 523
 
-        args = SimpleNamespace(session="project", dry_run=False, interval=0)
+        args = SimpleNamespace(session="project", dry_run=False, interval=0,
+            allow_for_project=False, allow_for_user=False)
         output = io.StringIO()
         with mock.patch.object(tool, "kernel32"), \
                 mock.patch.object(tool, "console_sessions", return_value=[session]), \
