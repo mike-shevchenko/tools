@@ -66,6 +66,28 @@ class KeySequenceTest(unittest.TestCase):
         sleep.assert_called_once_with(0.5)
 
 
+class ConsoleAttachmentTest(unittest.TestCase):
+    def test_close_restores_calling_console(self):
+        attachment = object.__new__(tool.ConsoleAttachment)
+        attachment.api = mock.Mock()
+        attachment.api.GetCurrentProcessId.return_value = 999
+        attachment.api.AttachConsole.return_value = True
+        attachment.return_pids = (100, 999)
+        attachment.close()
+        attachment.api.FreeConsole.assert_called_once_with()
+        attachment.api.AttachConsole.assert_called_once_with(100)
+
+    def test_failed_attachment_restores_calling_console(self):
+        api = mock.Mock()
+        api.GetCurrentProcessId.return_value = 999
+        api.AttachConsole.return_value = False
+        with mock.patch.object(tool, "attached_process_ids", return_value=(100, 999)):
+            with self.assertRaises(OSError):
+                tool.ConsoleAttachment(api, 42)
+        self.assertEqual(api.FreeConsole.call_count, 2)
+        api.AttachConsole.assert_any_call(100)
+
+
 class SessionSelectionTest(unittest.TestCase):
     def setUp(self):
         self.sessions = [

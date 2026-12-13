@@ -123,15 +123,37 @@ def check(result):
     return result
 
 
+def attached_process_ids(api):
+    count = 64
+    processes = (wintypes.DWORD * count)()
+    actual = api.GetConsoleProcessList(processes, count)
+    if actual > count:
+        processes = (wintypes.DWORD * actual)()
+        actual = api.GetConsoleProcessList(processes, actual)
+    return tuple(processes[:actual])
+
+
 class ConsoleAttachment:
     def __init__(self, api, pid):
         self.api = api
         self.pid = pid
+        self.return_pids = attached_process_ids(api)
         self.api.FreeConsole()
-        check(self.api.AttachConsole(pid))
+        try:
+            check(self.api.AttachConsole(pid))
+        except OSError:
+            self.restore()
+            raise
+
+    def restore(self):
+        self.api.FreeConsole()
+        current = self.api.GetCurrentProcessId()
+        for pid in self.return_pids:
+            if pid != current and self.api.AttachConsole(pid):
+                break
 
     def close(self):
-        self.api.FreeConsole()
+        self.restore()
 
     def __enter__(self):
         return self
@@ -145,16 +167,9 @@ class ConsoleAttachment:
         return " ".join(buffer.value[:length].split())
 
     def process_ids(self):
-        count = 64
-        processes = (wintypes.DWORD * count)()
-        actual = self.api.GetConsoleProcessList(processes, count)
-        if not actual:
-            return (self.pid,)
-        if actual > count:
-            processes = (wintypes.DWORD * actual)()
-            actual = self.api.GetConsoleProcessList(processes, actual)
         current = self.api.GetCurrentProcessId()
-        return tuple(pid for pid in processes[:actual] if pid != current) or (self.pid,)
+        pids = tuple(pid for pid in attached_process_ids(self.api) if pid != current)
+        return pids or (self.pid,)
 
     def open_file(self, name):
         handle = self.api.CreateFileW(name, 0x80000000 | 0x40000000, 3, None, 3, 0, None)
@@ -290,16 +305,17 @@ def with_session(session, operation):
 def monitor(args):
     api = kernel32()
     session = select_session(console_sessions(api), args.session)
-    print(f"Watching {session.title!r} (PIDs: {', '.join(map(str, session.pids))})")
+    print(f"Watching {session.title!r} (PIDs: {', '.join(map(str, session.pids))})", flush=True)
     latch = PromptLatch()
     while True:
         text = with_session(session, lambda console: console.read_visible_text())
         if latch.check(text) is not None:
             if args.dry_run:
-                print(f"Permission prompt detected in {session.title!r}; dry run, no keys sent.")
+                print(f"Permission prompt detected in {session.title!r}; dry run, no keys sent.",
+                    flush=True)
             else:
                 with_session(session, lambda console: console.approve())
-                print(f"Selected option 2 in {session.title!r}.")
+                print(f"Selected option 2 in {session.title!r}.", flush=True)
             if args.once:
                 return 0
         time.sleep(args.interval)
