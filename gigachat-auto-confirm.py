@@ -354,7 +354,7 @@ def monitor(args):
                 line_number = jsonl_line_count(log_path)
                 with_session(session, lambda console: console.approve())
                 timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                print(f"{timestamp} See log line {line_number}", flush=True)
+                print(f"{timestamp} Log line {line_number}", flush=True)
         time.sleep(args.interval)
 
 
