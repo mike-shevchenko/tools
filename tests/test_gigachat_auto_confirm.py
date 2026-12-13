@@ -5,9 +5,12 @@ import contextlib
 import ctypes
 import importlib.util
 import io
+import json
 import os
+from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest import mock
 
@@ -113,6 +116,69 @@ class SessionSelectionTest(unittest.TestCase):
             tool.select_session(self.sessions, "missing")
         with self.assertRaisesRegex(tool.Error, "must not be empty"):
             tool.select_session(self.sessions, "  ")
+
+
+class SessionLogTest(unittest.TestCase):
+    def test_runtime_pid_selects_latest_matching_jsonl(self):
+        with tempfile.TemporaryDirectory() as home:
+            chats = Path(home) / ".gigacode" / "projects" / "project" / "chats"
+            chats.mkdir(parents=True)
+            for session_id, started in (("older", 10), ("newer", 20)):
+                runtime = {"pid": 10, "session_id": session_id, "started_at": started}
+                (chats / f"{session_id}.runtime.json").write_text(
+                    json.dumps(runtime), encoding="utf-8")
+                (chats / f"{session_id}.jsonl").write_text("{}\n", encoding="utf-8")
+            session = tool.ConsoleSession("GigaCode - project", (10, 11))
+            self.assertEqual(tool.session_log_path(session, home), chats / "newer.jsonl")
+
+    def test_missing_runtime_is_an_error(self):
+        with tempfile.TemporaryDirectory() as home:
+            session = tool.ConsoleSession("GigaCode - project", (10,))
+            with self.assertRaisesRegex(tool.Error, "no GigaCode runtime"):
+                tool.session_log_path(session, home)
+
+    def test_line_count_handles_final_newline_and_empty_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "session.jsonl"
+            path.write_bytes(b"{}\n{}\n")
+            self.assertEqual(tool.jsonl_line_count(path), 2)
+            path.write_bytes(b"{}\n{}")
+            self.assertEqual(tool.jsonl_line_count(path), 2)
+            path.write_bytes(b"")
+            self.assertEqual(tool.jsonl_line_count(path), 0)
+
+
+class MonitorTest(unittest.TestCase):
+    def test_approval_prints_time_and_last_jsonl_line(self):
+        session = tool.ConsoleSession("GigaCode - project", (10,))
+        events = []
+
+        def with_session(_session, operation):
+            events.append("read" if not events else "approve")
+            return "\u203a 1. Yes\n2. Always" if len(events) == 1 else None
+
+        def count_lines(path):
+            events.append("count")
+            self.assertEqual(path, Path("session.jsonl"))
+            return 523
+
+        args = SimpleNamespace(
+            session="project", dry_run=False, once=True, interval=0)
+        output = io.StringIO()
+        with mock.patch.object(tool, "kernel32"), \
+                mock.patch.object(tool, "console_sessions", return_value=[session]), \
+                mock.patch.object(tool, "session_log_path", return_value=Path("session.jsonl")), \
+                mock.patch.object(tool, "with_session", side_effect=with_session), \
+                mock.patch.object(tool, "jsonl_line_count", side_effect=count_lines), \
+                mock.patch.object(tool, "datetime") as datetime, \
+                contextlib.redirect_stdout(output):
+            datetime.now.return_value.strftime.return_value = "2026-12-13 03:00:00"
+            self.assertEqual(tool.monitor(args), 0)
+        self.assertEqual(events, ["read", "count", "approve"])
+        self.assertEqual(output.getvalue().splitlines(), [
+            "Watching 'GigaCode - project' (PIDs: 10)",
+            "2026-12-13 03:00:00 session.jsonl:523",
+        ])
 
 
 class InstallerTest(unittest.TestCase):

@@ -4,7 +4,9 @@
 The session is selected by its console title. Matching is case-insensitive, with an exact match
 preferred over substring matches. The script detects only a selected item 1 followed by item 2 and
 always chooses item 2 by writing Down and Enter to that console's input queue. It does not inspect
-or interpret the requested tool call, and it never changes the foreground window.
+or interpret the requested tool call, and it never changes the foreground window. After each
+approval, it prints the local time and the session JSONL path with the number of its last line
+captured before the keys were sent.
 
 Examples:
     gigachat-auto-confirm --list
@@ -19,6 +21,8 @@ import argparse
 import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass
+from datetime import datetime
+import json
 import os
 from pathlib import Path
 import re
@@ -302,9 +306,40 @@ def with_session(session, operation):
     raise Error(f"console session {session.title!r} is no longer accessible: {last_error}")
 
 
+def session_log_path(session, home=None):
+    home = Path(home) if home is not None else Path.home()
+    projects = home / ".gigacode" / "projects"
+    matches = []
+    for runtime_path in projects.glob("*/chats/*.runtime.json"):
+        try:
+            runtime = json.loads(runtime_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if runtime.get("pid") in session.pids:
+            matches.append((runtime, runtime_path))
+    if not matches:
+        raise Error(f"no GigaCode runtime file matches PIDs {session.pids}")
+    runtime, runtime_path = max(matches, key=lambda item: item[0].get("started_at", 0))
+    log_path = runtime_path.with_name(f"{runtime['session_id']}.jsonl")
+    if not log_path.is_file():
+        raise Error(f"session log does not exist: {log_path}")
+    return log_path
+
+
+def jsonl_line_count(path):
+    count = 0
+    last = b""
+    with path.open("rb") as source:
+        while chunk := source.read(1024 * 1024):
+            count += chunk.count(b"\n")
+            last = chunk[-1:]
+    return count + bool(last and last != b"\n")
+
+
 def monitor(args):
     api = kernel32()
     session = select_session(console_sessions(api), args.session)
+    log_path = None if args.dry_run else session_log_path(session)
     print(f"Watching {session.title!r} (PIDs: {', '.join(map(str, session.pids))})", flush=True)
     latch = PromptLatch()
     while True:
@@ -314,8 +349,10 @@ def monitor(args):
                 print(f"Permission prompt detected in {session.title!r}; dry run, no keys sent.",
                     flush=True)
             else:
+                line_number = jsonl_line_count(log_path)
                 with_session(session, lambda console: console.approve())
-                print(f"Selected option 2 in {session.title!r}.", flush=True)
+                timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                print(f"{timestamp} {log_path}:{line_number}", flush=True)
             if args.once:
                 return 0
         time.sleep(args.interval)
